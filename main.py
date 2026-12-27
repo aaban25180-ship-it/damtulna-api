@@ -1,11 +1,10 @@
-import os
-import json
-from fastapi import FastAPI, File, UploadFile, Form
+import json, os
+from fastapi import FastAPI, File, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from google import genai
 from google.genai import types
 
-app = FastAPI(title="DamTulna AI API")
+app = FastAPI()
 
 app.add_middleware(
     CORSMiddleware,
@@ -17,55 +16,40 @@ app.add_middleware(
 
 client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
 
-def rank_prices(prices: list[dict]) -> dict:
-    valid = [p for p in prices if isinstance(p.get("price"), (int, float))]
-    ranked = sorted(valid, key=lambda x: x["price"])
-    best = ranked[0] if ranked else None
-    savings = 0
-    discount_pct = 0
-    if best and best.get("old_price") and best["old_price"] > best["price"]:
-        savings = round(best["old_price"] - best["price"], 2)
-        discount_pct = round(((best["old_price"] - best["price"]) / best["old_price"]) * 100)
-    return {
-        "ranked_prices": ranked,
-        "cheapest_shop": best["shop"] if best else None,
-        "best_price": best["price"] if best else None,
-        "savings": savings,
-        "discount_pct": discount_pct,
-    }
+PROMPT = """
+তুমি বাংলাদেশের সুপারমার্কেট প্রাইস কম্পেয়ারার 'দামতুলনা'।
+ছবির পণ্যটি শনাক্ত করো এবং বাংলাদেশের প্রধান সুপারশপ (Shwapno, Agora, Meena Bazar, Unimart, Daily Shopping)
+অনুযায়ী সম্ভাব্য/প্রাপ্ত বর্তমান দাম (BDT) বের করো।
+শুধু valid JSON ফেরত দাও, অন্য কোনো লেখা নয়:
+{
+  "nameBn": "পণ্যের বাংলা নাম",
+  "nameEn": "Product English name",
+  "size": "সাইজ/ওজন",
+  "emoji": "🧴",
+  "barcode": "জানা থাকলে নাহলে N/A",
+  "note": "অনুমানিক বা ওয়েব-ভিত্তিক দাম",
+  "prices": [
+    {"shop": "Shwapno", "price": 350, "oldPrice": 390, "offer": true}
+  ]
+}
+"""
 
-@app.post("/api/lookup")
-async def lookup_product(
-    barcode: str = Form(default=""),
-    image: UploadFile | None = File(default=None),
-):
-    contents = []
-    prompt = (
-        "Identify this Bangladeshi retail product from the barcode/image. "
-        "Return ONLY valid JSON with keys: name_en, name_bn, brand, size, barcode, category. "
-        "Do not invent prices."
-    )
-    if barcode:
-        prompt += f"\nBarcode: {barcode}"
-    contents.append(prompt)
+@app.get("/")
+def health():
+    return {"status": "ok", "service": "damtulna-api"}
 
-    if image:
-        img_bytes = await image.read()
-        contents.append(
-            types.Part.from_bytes(data=img_bytes, mime_type=image.content_type or "image/jpeg")
-        )
-
+@app.post("/api/identify-and-compare")
+async def identify_and_compare(file: UploadFile = File(...)):
+    image_bytes = await file.read()
     response = client.models.generate_content(
         model="gemini-2.5-flash",
-        contents=contents,
-        config=types.GenerateContentConfig(response_mime_type="application/json"),
+        contents=[
+            types.Part.from_bytes(data=image_bytes, mime_type=file.content_type or "image/jpeg"),
+            PROMPT,
+        ],
+        config=types.GenerateContentConfig(
+            tools=[{"google_search": {}}],
+            response_mime_type="application/json",
+        ),
     )
-    product_info = json.loads(response.text)
-
-    live_prices: list[dict] = []
-    summary = rank_prices(live_prices)
-    return {
-        "product": product_info,
-        "live_prices_found": len(live_prices) > 0,
-        **summary,
-    }
+    return json.loads(response.text)
