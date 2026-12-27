@@ -27,7 +27,7 @@ PROMPT = """
   "size": "সাইজ/ওজন",
   "emoji": "🧴",
   "barcode": "জানা থাকলে নাহলে N/A",
-  "note": "অনুমানিক বা ওয়েব-ভিত্তিক দাম",
+  "note": "সম্ভাব্য/ওয়েব-ভিত্তিক দাম",
   "prices": [
     {"shop": "Shwapno", "price": 350, "oldPrice": 390, "offer": true}
   ]
